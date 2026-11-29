@@ -1,0 +1,56 @@
+# prod-mac host overlay: the third layer on top of docker-compose.yml + docker-compose.prod.yml.
+#
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml:deploy/prod-mac.yml docker compose -p links up -d
+#
+# prod-mac is an 8 GB Apple Silicon Mac running Docker inside Colima, published to the internet only
+# through a Cloudflare tunnel. This file adds the host-specific parts the generic prod overlay leaves out:
+#   - nginx binds 127.0.0.1:8100 instead of 0.0.0.0:80/443. Only the local cloudflared reaches it, and TLS
+#     ends at Cloudflare's edge.
+#   - Grafana and MailHog bind to loopback (8101, 8102). Reach them only with `ssh -L` from your
+#     dev machine. They are never tunnelled.
+#   - Memory/CPU limits so this stack and AQspace fit in the 5 GiB VM together.
+#   - Prometheus keeps 7 days of data.
+#   - Log rotation on every service.
+#
+# Host ports follow prod-mac's sequential plan (slot 1 = 8100-8199; registry: prod_cred/PORTS.md):
+#   8100 nginx (web entry), 8101 Grafana, 8102 MailHog. The deploy policy rejects any other host port.
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  postgres:
+    mem_limit: 384m
+    logging: *logging
+  redis:
+    mem_limit: 128m
+    logging: *logging
+  mailhog:
+    mem_limit: 64m
+    ports: !override
+      - "127.0.0.1:8102:8025"
+    logging: *logging
+  migrate:
+    logging: *logging
+  api:
+    mem_limit: 256m
+    cpus: 1.0
+    logging: *logging
+  nginx:
+    mem_limit: 64m
+    ports: !override
+      - "127.0.0.1:8100:80"
+    logging: *logging
+  prometheus:
+    mem_limit: 256m
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    logging: *logging
+  grafana:
+    mem_limit: 256m
+    ports: !override
+      - "127.0.0.1:8101:3000"
+    logging: *logging
